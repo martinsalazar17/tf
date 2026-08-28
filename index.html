@@ -1923,28 +1923,31 @@
       );
     }
 
+    let WITHDRAW_MEMBERS = [];
+
     function loadWithdrawForm() {
       google.script.run
         .withSuccessHandler(function (res) {
           if (!res.success) { document.getElementById('withdrawPane').innerHTML = '<div class="err">' + res.message + '</div>'; return; }
+          WITHDRAW_MEMBERS = res.members;
           const memberOptions = res.members.map(function (m) {
             return '<option value="' + m.memberId + '">' + m.fullName + '</option>';
           }).join('');
           document.getElementById('withdrawPane').innerHTML =
             '<div class="section">' +
-            '<p class="hint">Withdrawals are capped at the member\'s current contribution balance.</p>' +
+            '<p class="hint">Withdrawals are full-balance only — there\'s no partial withdrawal option.</p>' +
             '<label>Member</label>' +
-            '<select id="withdrawMember">' + memberOptions + '</select>' +
-            '<label>Amount</label>' +
-            '<input type="text" inputmode="decimal" id="withdrawAmount" placeholder="Amount" oninput="formatAmountOnInput(event)">' +
+            '<select id="withdrawMember" onchange="updateWithdrawBalanceDisplay()">' + memberOptions + '</select>' +
+            '<div class="calc-box" style="margin:10px 0"><div class="row total"><span>Current balance</span><span id="withdrawBalanceDisplay"></span></div></div>' +
             '<label>Date</label>' +
             '<input type="date" id="withdrawDate">' +
             '<label>Note (optional)</label>' +
             '<input type="text" id="withdrawNote" placeholder="e.g. reason for withdrawal">' +
-            '<button onclick="submitWithdrawal()" id="withdrawBtn">Withdraw</button>' +
+            '<button onclick="submitWithdrawal()" id="withdrawBtn">Withdraw Full Balance</button>' +
             '<div id="withdrawError" class="err"></div>' +
             '<div id="withdrawSuccess" style="color:#34C759;font-size:13px;margin-top:8px"></div>' +
             '</div>';
+          updateWithdrawBalanceDisplay();
         })
         .withFailureHandler(function () {
           document.getElementById('withdrawPane').innerHTML = '<div class="err">Could not load members.</div>';
@@ -1952,9 +1955,17 @@
         .getActiveMembers(TOKEN);
     }
 
+    function updateWithdrawBalanceDisplay() {
+      const memberId = document.getElementById('withdrawMember').value;
+      const member = WITHDRAW_MEMBERS.find(function (m) { return String(m.memberId) === String(memberId); });
+      const balance = member ? member.contributionBalance : 0;
+      document.getElementById('withdrawBalanceDisplay').textContent = fmtMoney(balance);
+      const btn = document.getElementById('withdrawBtn');
+      if (btn) btn.disabled = !balance || balance <= 0;
+    }
+
     function submitWithdrawal() {
       const memberId = document.getElementById('withdrawMember').value;
-      const amount = parseAmountValue('withdrawAmount');
       const date = document.getElementById('withdrawDate').value;
       const note = document.getElementById('withdrawNote').value;
       const btn = document.getElementById('withdrawBtn');
@@ -1963,8 +1974,8 @@
       errEl.textContent = '';
       successEl.textContent = '';
 
-      if (!memberId || !amount || !date) {
-        errEl.textContent = 'Select a member, amount, and date.';
+      if (!memberId || !date) {
+        errEl.textContent = 'Select a member and date.';
         return;
       }
 
@@ -1977,16 +1988,16 @@
             renderAdminContributions();
           } else {
             btn.disabled = false;
-            btn.textContent = 'Withdraw';
+            btn.textContent = 'Withdraw Full Balance';
             errEl.textContent = res.message || 'Could not process withdrawal.';
           }
         })
         .withFailureHandler(function () {
           btn.disabled = false;
-          btn.textContent = 'Withdraw';
+          btn.textContent = 'Withdraw Full Balance';
           errEl.textContent = 'Something went wrong. Please try again.';
         })
-        .withdrawContribution(TOKEN, memberId, amount, date, note);
+        .withdrawContribution(TOKEN, memberId, date, note);
     }
 
     // ---------- Statement of Contribution generator ----------
@@ -2215,9 +2226,7 @@
         '<div class="section">' +
         '<label>Year</label>' +
         '<input type="number" id="divYear" value="' + defaultYear + '" step="1">' +
-        '<label>Net Cooperative Earnings for the Year</label>' +
-        '<input type="text" inputmode="decimal" id="divEarnings" oninput="formatAmountOnInput(event)" placeholder="e.g. 150,000.00">' +
-        '<div class="hint">Dividend pool = this amount x DividendPoolPercent from Settings.</div>' +
+        '<div class="hint">The earnings pool (GoTyme bank interest + loan interest collected) is calculated automatically for this year\'s period — no manual entry needed.</div>' +
         '<button onclick="previewDividends()" id="previewBtn">Preview Calculation</button>' +
         '<div id="divError" class="err"></div>' +
         '</div>' +
@@ -2227,7 +2236,6 @@
 
     function previewDividends() {
       const year = document.getElementById('divYear').value;
-      const earnings = parseAmountValue('divEarnings');
       const errEl = document.getElementById('divError');
       const btn = document.getElementById('previewBtn');
       errEl.textContent = '';
@@ -2239,7 +2247,7 @@
           btn.disabled = false;
           btn.textContent = 'Preview Calculation';
           if (!res.success) { errEl.textContent = res.message || 'Could not calculate.'; return; }
-          LAST_DIVIDEND_CALC = { year: year, earnings: earnings };
+          LAST_DIVIDEND_CALC = { year: year };
           renderDividendResults(res, year);
         })
         .withFailureHandler(function () {
@@ -2247,7 +2255,7 @@
           btn.textContent = 'Preview Calculation';
           errEl.textContent = 'Something went wrong. Please try again.';
         })
-        .previewDividendCalculation(TOKEN, year, earnings);
+        .previewDividendCalculation(TOKEN, year);
     }
 
     function renderDividendResults(res, year) {
@@ -2257,7 +2265,7 @@
           '<span>MEMBER</span><span>SHARE / DIVIDEND</span></div>' +
           res.results.map(function (r) {
             return '<div class="loan-row"><span>' + r.memberName +
-              '<div class="hint" style="margin:0">avg balance ' + fmtMoney(r.avgBalance) + ' &middot; ' + r.sharePercent.toFixed(2) + '%</div></span>' +
+              '<div class="hint" style="margin:0">time-weighted avg ' + fmtMoney(r.avgBalance) + ' &middot; ' + r.sharePercent.toFixed(2) + '%</div></span>' +
               '<span style="font-weight:700">' + fmtMoney(r.dividendAmount) + '</span></div>';
           }).join('');
       }
@@ -2272,8 +2280,16 @@
 
       document.getElementById('divResults').innerHTML =
         '<div class="calc-box" style="margin-bottom:16px">' +
-        '<div class="row"><span>Dividend Pool</span><span>' + fmtMoney(res.poolAmount) + '</span></div>' +
-        '<div class="row"><span>Total Share Capital (all eligible members)</span><span>' + fmtMoney(res.totalShareSum) + '</span></div>' +
+        '<div class="hint" style="margin:0 0 8px">Period: ' + fmtDate(res.periodStart) + ' &ndash; ' + fmtDate(res.periodEnd) + ' (' + res.bankInterest.days + ' days)</div>' +
+        '<div class="row"><span>GoTyme Interest (gross)</span><span>' + fmtMoney(res.bankInterest.grossInterest) + '</span></div>' +
+        '<div class="row"><span>Withholding Tax</span><span>&minus;' + fmtMoney(res.bankInterest.withholdingTax) + '</span></div>' +
+        '<div class="row"><span>GoTyme Interest (net)</span><span>' + fmtMoney(res.bankInterest.netInterest) + '</span></div>' +
+        '<div class="row"><span>Loan Interest Collected</span><span>' + fmtMoney(res.loanInterest) + '</span></div>' +
+        '<div class="row"><span>Combined Earnings</span><span>' + fmtMoney(res.combinedEarnings) + '</span></div>' +
+        '<div class="row total"><span>Dividend Pool</span><span>' + fmtMoney(res.poolAmount) + '</span></div>' +
+        '</div>' +
+        '<div class="calc-box" style="margin-bottom:16px">' +
+        '<div class="row"><span>Total Time-Weighted Balance (all eligible members)</span><span>' + fmtMoney(res.totalShareSum) + '</span></div>' +
         '<div class="row total"><span>Eligible Members</span><span>' + res.results.length + '</span></div>' +
         '</div>' +
         '<div class="section">' + rowsHtml + '</div>' +
@@ -2330,7 +2346,7 @@
           btn.textContent = 'Save to Dividends Sheet';
           errEl.textContent = 'Something went wrong. Please try again.';
         })
-        .commitDividendCalculation(TOKEN, LAST_DIVIDEND_CALC.year, LAST_DIVIDEND_CALC.earnings);
+        .commitDividendCalculation(TOKEN, LAST_DIVIDEND_CALC.year);
     }
   </script>
 </body>
