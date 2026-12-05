@@ -1725,12 +1725,12 @@
           TRANSACTIONS_CACHE = res.transactions;
           if (!res.transactions.length) { safeSetHTML(el, '<div class="empty">No transactions logged yet.</div>'); return; }
           safeSetHTML(el, '<div class="section">' + res.transactions.map(function (t) {
-            return '<div class="loan-row" style="cursor:pointer;" onclick="showTransactionModal(\'' + t.transId + '\')"><span>' +
-              '<strong>' + t.memberName + '</strong><br>' +
+            return '<div class="loan-row" style="' + (t.isInterest ? '' : 'cursor:pointer;') + '"' + (t.isInterest ? '' : ' onclick="showTransactionModal(\'' + t.transId + '\')"') + '><span>' +
+              '<strong>' + t.memberName + '</strong>' + (t.isInterest ? ' <span class="badge Paid" style="margin-left:6px;">Interest</span>' : '') + '<br>' +
               '<span class="hint" style="margin:0">' + fmtDate(t.paymentDate) + ' &middot; Ref# ' + t.transId +
               (t.reference ? ' &middot; ' + t.reference : '') + '</span>' +
               '</span>' +
-              '<span style="font-weight:700;color:' + (t.isWithdrawal ? 'var(--ios-red)' : 'var(--ios-green)') + '">' + fmtMoney(t.amount) + '</span>' +
+              '<span style="font-weight:700;color:' + (t.isWithdrawal ? 'var(--ios-red)' : 'var(--ios-green)') + '">' + (t.isInterest ? '+' : '') + fmtMoney(t.amount) + '</span>' +
               '</div>';
           }).join('') + '</div>');
         })
@@ -2107,11 +2107,12 @@
       let rowsHtml = '<tr><td colspan="4" style="padding:12px 4px;text-align:center;color:var(--text-tertiary);">No transactions in this period.</td></tr>';
       if (data.transactions.length) {
         rowsHtml = data.transactions.map(function (t) {
+          const amtColor = t.isInterest ? 'color:var(--ios-green);font-weight:600;' : '';
           return '<tr>' +
             '<td style="' + cell + '">' + fmtDate(t.paymentDate) + '</td>' +
             '<td style="' + cell + '">' + t.transId +
             (t.reference ? '<br><span class="hint" style="margin:0">' + t.reference + '</span>' : '') + '</td>' +
-            '<td style="' + cell + 'text-align:right;">' + fmtMoney(t.amount) + '</td>' +
+            '<td style="' + cell + 'text-align:right;' + amtColor + '">' + (t.isInterest ? '+' : '') + fmtMoney(t.amount) + '</td>' +
             '<td style="' + cell + 'text-align:right;">' + fmtMoney(t.runningBalance) + '</td>' +
             '</tr>';
         }).join('');
@@ -2136,9 +2137,14 @@
         '<th style="padding:8px 4px;text-align:right;">Amount</th><th style="padding:8px 4px;text-align:right;">Balance</th>' +
         '</tr></thead><tbody>' + openingRow + rowsHtml + '</tbody>' +
         '<tfoot><tr style="border-top:2px solid var(--hairline);font-weight:700;">' +
-        '<td colspan="3" style="padding:10px 4px;">Closing Balance</td>' +
+        '<td colspan="3" style="padding:10px 4px;">Closing Balance (Contributions)</td>' +
         '<td style="padding:10px 4px;text-align:right;">' + fmtMoney(data.closingBalance) + '</td>' +
         '</tr></tfoot></table>' +
+        '<div class="calc-box" style="margin-top:16px;">' +
+        '<div class="row"><span>Contributions Balance</span><span>' + fmtMoney(data.closingBalance) + '</span></div>' +
+        '<div class="row"><span>Interest Earned' + (from || periodLabel !== 'All Time' ? ' (this period)' : '') + '</span><span style="color:var(--ios-green);">' + fmtMoney(data.interestEarned || 0) + '</span></div>' +
+        '<div class="row total"><span>Total Value</span><span>' + fmtMoney(data.totalValue != null ? data.totalValue : data.closingBalance) + '</span></div>' +
+        '</div>' +
         '<p class="hint" style="margin-top:20px;margin-bottom:0;">Generated on ' + fmtDate(new Date()) + '.</p>' +
         '</div>';
     }
