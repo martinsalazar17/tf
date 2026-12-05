@@ -2022,11 +2022,14 @@
             '<div class="section">' +
             '<label>Member</label>' +
             '<select id="stmtMember">' + memberOptions + '</select>' +
+            '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:500;">' +
+            '<input type="checkbox" id="stmtAll" style="width:auto;margin:0;" onchange="document.getElementById(\'stmtMember\').disabled=this.checked">' +
+            'All members in one document</label>' +
             '<label>From (optional)</label>' +
             '<input type="date" id="stmtFrom">' +
             '<label>To (optional)</label>' +
             '<input type="date" id="stmtTo">' +
-            '<div class="hint">Leave both dates blank for the member\'s full history.</div>' +
+            '<div class="hint">Leave both dates blank for full history. Members with no activity and a zero balance are skipped in the all-members document.</div>' +
             '<button onclick="generateStatement()" id="stmtGenerateBtn">Generate Statement</button>' +
             '<div id="stmtError" class="err"></div>' +
             '</div>';
@@ -2039,6 +2042,7 @@
 
     function generateStatement() {
       const memberId = document.getElementById('stmtMember').value;
+      const allMembers = document.getElementById('stmtAll').checked;
       const from = document.getElementById('stmtFrom').value;
       const to = document.getElementById('stmtTo').value;
       const btn = document.getElementById('stmtGenerateBtn');
@@ -2047,51 +2051,48 @@
       btn.disabled = true;
       btn.textContent = 'Generating...';
 
-      google.script.run
+      function reset() { btn.disabled = false; btn.textContent = 'Generate Statement'; }
+
+      const runner = google.script.run
         .withSuccessHandler(function (res) {
-          btn.disabled = false;
-          btn.textContent = 'Generate Statement';
+          reset();
           if (!res.success) { errEl.textContent = res.message || 'Could not generate statement.'; return; }
-          renderStatementView(res, from, to);
+          if (allMembers) {
+            if (!res.statements.length) { errEl.textContent = 'No members have activity for this period.'; return; }
+            renderStatementView(res.statements, from, to);
+          } else {
+            renderStatementView([res], from, to);
+          }
         })
         .withFailureHandler(function () {
-          btn.disabled = false;
-          btn.textContent = 'Generate Statement';
+          reset();
           errEl.textContent = 'Something went wrong. Please try again.';
-        })
-        .getMemberStatementData(TOKEN, memberId, from, to);
+        });
+
+      if (allMembers) runner.getAllMembersStatementData(TOKEN, from, to);
+      else runner.getMemberStatementData(TOKEN, memberId, from, to);
     }
 
-    function renderStatementView(data, from, to) {
-      const periodLabel = (from || to)
-        ? (from ? fmtDate(from) : 'the beginning') + ' to ' + (to ? fmtDate(to) : 'today')
-        : 'All Time';
-
+    function statementPageHtml_(data, from, periodLabel, isLast) {
+      const cell = 'padding:8px 4px;border-bottom:1px solid var(--hairline);';
       let rowsHtml = '<tr><td colspan="4" style="padding:12px 4px;text-align:center;color:var(--text-tertiary);">No transactions in this period.</td></tr>';
       if (data.transactions.length) {
         rowsHtml = data.transactions.map(function (t) {
           return '<tr>' +
-            '<td style="padding:8px 4px;border-bottom:1px solid var(--hairline);">' + fmtDate(t.paymentDate) + '</td>' +
-            '<td style="padding:8px 4px;border-bottom:1px solid var(--hairline);">' + t.transId +
+            '<td style="' + cell + '">' + fmtDate(t.paymentDate) + '</td>' +
+            '<td style="' + cell + '">' + t.transId +
             (t.reference ? '<br><span class="hint" style="margin:0">' + t.reference + '</span>' : '') + '</td>' +
-            '<td style="padding:8px 4px;border-bottom:1px solid var(--hairline);text-align:right;">' + fmtMoney(t.amount) + '</td>' +
-            '<td style="padding:8px 4px;border-bottom:1px solid var(--hairline);text-align:right;">' + fmtMoney(t.runningBalance) + '</td>' +
+            '<td style="' + cell + 'text-align:right;">' + fmtMoney(t.amount) + '</td>' +
+            '<td style="' + cell + 'text-align:right;">' + fmtMoney(t.runningBalance) + '</td>' +
             '</tr>';
         }).join('');
       }
-
       const openingRow = (from && data.openingBalance !== 0)
-        ? '<tr><td colspan="3" style="padding:8px 4px;border-bottom:1px solid var(--hairline);font-style:italic;color:var(--text-secondary);">Opening Balance</td>' +
-          '<td style="padding:8px 4px;border-bottom:1px solid var(--hairline);text-align:right;font-style:italic;color:var(--text-secondary);">' + fmtMoney(data.openingBalance) + '</td></tr>'
+        ? '<tr><td colspan="3" style="' + cell + 'font-style:italic;color:var(--text-secondary);">Opening Balance</td>' +
+          '<td style="' + cell + 'text-align:right;font-style:italic;color:var(--text-secondary);">' + fmtMoney(data.openingBalance) + '</td></tr>'
         : '';
 
-      swapApp(
-        '<div class="app-shell">' +
-        '<div class="topbar no-print">' +
-        '<button class="link-btn" onclick="renderStatementGenerator()">&larr; New Statement</button>' +
-        '<button onclick="window.print()" style="width:auto;padding:8px 16px;">Save as PDF</button>' +
-        '</div>' +
-        '<div class="section">' +
+      return '<div class="section statement-page"' + (isLast ? '' : ' style="page-break-after:always;break-after:page;"') + '>' +
         '<div style="text-align:center;margin-bottom:20px;">' +
         '<div style="font-size:12px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.06em;">Finance Sinking Fund</div>' +
         '<h1 style="margin:4px 0;font-size:22px;">Statement of Contribution</h1>' +
@@ -2110,7 +2111,28 @@
         '<td style="padding:10px 4px;text-align:right;">' + fmtMoney(data.closingBalance) + '</td>' +
         '</tr></tfoot></table>' +
         '<p class="hint" style="margin-top:20px;margin-bottom:0;">Generated on ' + fmtDate(new Date()) + '.</p>' +
-        '</div></div>'
+        '</div>';
+    }
+
+    // list = array of statement objects (one for a single member, many for "all members")
+    function renderStatementView(list, from, to) {
+      const periodLabel = (from || to)
+        ? (from ? fmtDate(from) : 'the beginning') + ' to ' + (to ? fmtDate(to) : 'today')
+        : 'All Time';
+
+      const pages = list.map(function (d, i) {
+        return statementPageHtml_(d, from, periodLabel, i === list.length - 1);
+      }).join('');
+
+      swapApp(
+        '<div class="app-shell">' +
+        '<div class="topbar no-print">' +
+        '<button class="link-btn" onclick="renderStatementGenerator()">&larr; New Statement</button>' +
+        '<button onclick="window.print()" style="width:auto;padding:8px 16px;">Save as PDF</button>' +
+        '</div>' +
+        (list.length > 1 ? '<div class="hint no-print" style="margin-bottom:12px;">' + list.length + ' member statements in one document &mdash; each starts on a new page.</div>' : '') +
+        pages +
+        '</div>'
       );
     }
 
